@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Passbook</title>
+<meta name="claude:search" content="A personal cash manager in rupees. Add income and expenses, see the balance, monthly totals and spending by category. Passbook-style layout, also a budget or expense tracker.">
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9f0ee;--card:#fff;--ink:#12302e;--mute:#58706d;--line:#c5d6d2;--brand:#0f5c55;--on:#fff;--in:#17743f;--out:#b0314f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c1b;--card:#182a28;--ink:#e4f0ed;--mute:#98b0ac;--line:#2f4744;--brand:#6cc7ba;--on:#08201d;--in:#6fd695;--out:#ff8fa6}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c1b;--card:#182a28;--ink:#e4f0ed;--mute:#98b0ac;--line:#2f4744;--brand:#6cc7ba;--on:#08201d;--in:#6fd695;--out:#ff8fa6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Anek Latin",system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:20px 16px 48px}
+header{background:var(--brand);color:var(--on);border-radius:16px;padding:20px}
+h1{font-size:1rem;margin:0;font-weight:600}
+.top{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.big{font-size:clamp(2rem,8vw,2.8rem);font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.act{width:auto;padding:2px 10px}
+h2{font-size:1.15rem;margin:28px 0 10px}
+form,.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+label{font-size:.85rem;color:var(--mute);display:grid;gap:3px;min-width:0}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;width:100%}
+button{cursor:pointer}
+.add{background:var(--brand);color:var(--on);font-weight:600;align-self:end}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.row>div{min-width:0;overflow-wrap:anywhere}
+small{color:var(--mute);display:block}
+.in{color:var(--in)}.out{color:var(--out)}
+.amt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.del{width:auto;padding:2px 10px}
+.bar{height:8px;border-radius:4px;background:var(--out);margin:4px 0 10px}
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+<header><h1>Current balance</h1><div class="big" id="bal">₹0</div></header>
+<div class="box"><h1>This month’s expense</h1><div class="big out" id="spent">₹0</div></div>
+</div>
+
+<small id="sync" role="status">Connecting sync…</small>
+
+<form id="f">
+<label>Type<select id="type"><option value="out">Expense</option><option value="in">Income</option></select></label>
+<label>Amount (₹)<input id="amt" type="number" min="0.01" step="0.01" required></label>
+<label>Category<select id="cat"></select></label>
+<label>Date<input id="date" type="date" required></label>
+<label>Note<input id="note" maxlength="60" placeholder="e.g. lunch"></label>
+<button class="add">Add entry</button>
+</form>
+
+<h2>Money to get and give</h2>
+<form id="df">
+<label>Type<select id="dtype"><option value="get">They owe me</option><option value="give">I owe them</option></select></label>
+<label>Name<input id="dname" maxlength="40" required></label>
+<label>Amount (₹)<input id="damt" type="number" min="0.01" step="0.01" required></label>
+<label>Note<input id="dnote" maxlength="60"></label>
+<button class="add">Add person</button>
+</form>
+<h2>To get: <span class="in" id="tget"></span></h2>
+<div class="box" id="lget"></div>
+<h2>To give: <span class="out" id="tgive"></span></h2>
+<div class="box" id="lgive"></div>
+
+<h2>Monthly summary</h2>
+<div class="box">
+<label>Month<input id="month" type="month"></label>
+<div class="row"><div>Income</div><div class="amt in" id="mi"></div></div>
+<div class="row"><div>Expense</div><div class="amt out" id="me"></div></div>
+<div class="row"><div>Saved</div><div class="amt" id="ms"></div></div>
+</div>
+
+<h2>Where the money went</h2>
+<div class="box" id="cats"></div>
+
+<h2>Entries</h2>
+<div class="box" id="list"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CATS={out:["Food","Travel","Rent","Education","Bills","Shopping","Other"],in:["Salary","Pocket money","Scholarship","Freelance","Other"]};
+let data=[];
+try{const s=JSON.parse(localStorage.getItem("passbook"));if(Array.isArray(s))data=s}catch(e){}
+let col=null,known=new Set();
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const all=()=>{const a=[...data.map(e=>["entry",e]),...debts.map(d=>["debt",d])];a.forEach(([,x])=>x.id=x.id||newId());return a};
+const keep=()=>{all();try{localStorage.setItem("passbook",JSON.stringify(data));localStorage.setItem("passbook_debts",JSON.stringify(debts))}catch(e){}};
+const failed=()=>{$("sync").textContent="Sync failed. Check your internet and reload.";keep()};
+const put=(kind,x)=>col.doc(x.id).set({...x,kind});
+function save(){
+  if(!col){keep();return}
+  const a=all(),ids=new Set(a.map(([,x])=>x.id));
+  a.forEach(([k,x])=>{if(!known.has(x.id))put(k,x).catch(failed)});
+  known.forEach(id=>{if(!ids.has(id))col.doc(id).delete().catch(failed)});
+  known=ids;
+}
+async function connect(){
+  const off=()=>$("sync").textContent="Sync is off. Entries stay on this device only.";
+  try{
+    const db=await window.claude?.use("db"),user=await window.claude?.use("user");
+    const uid=db&&user?await user.id():null;
+    if(!uid)return off();
+    const c=db.collection("data/users/"+uid);
+    c.onSnapshot(snap=>{
+      const first=!col;
+      if(first&&snap.metadata?.fromCache)return;
+      const local=first?all():[];
+      col=c;
+      const items=snap.docs.map(d=>({...d.data()}));
+      known=new Set(items.map(x=>x.id));
+      const fresh=local.filter(([,x])=>!known.has(x.id));
+      fresh.forEach(([kind,x])=>{items.push({...x,kind});known.add(x.id)});
+      items.sort((a,b)=>a.id.localeCompare(b.id));
+      const pick=k=>items.filter(x=>x.kind===k).map(({kind,...x})=>x);
+      data=pick("entry");debts=pick("debt");
+      if(first){keep();Promise.all(fresh.map(([k,x])=>put(k,x))).then(()=>{try{localStorage.removeItem("passbook");localStorage.removeItem("passbook_debts")}catch(e){}}).catch(failed)}
+      $("sync").textContent="Synced across your devices.";
+      render();
+    },failed);
+  }catch(e){off()}
+}
+const rs=n=>(n<0?"−₹":"₹")+Math.abs(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+const sum=(a,t)=>a.filter(e=>e.type===t).reduce((s,e)=>s+Math.round(e.amt*100),0)/100;
+function el(tag,cls,text){const x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x}
+function fillCats(){$("cat").replaceChildren(...CATS[$("type").value].map(c=>el("option","",c)))}
+let debts=[];
+try{const s=JSON.parse(localStorage.getItem("passbook_debts"));if(Array.isArray(s))debts=s}catch(e){}
+const saveD=()=>save();
+function renderDebts(){
+  for(const t of ["get","give"]){
+    const a=debts.filter(d=>d.type===t);
+    $("t"+t).textContent=rs(a.reduce((s,d)=>s+Math.round(d.amt*100),0)/100);
+    $("l"+t).replaceChildren(...a.map(d=>{
+      const r=el("div","row"),l=el("div"),ok=el("button","act",t==="get"?"Received":"Paid"),x=el("button","del","✕");
+      l.append(el("div","",d.name),el("small","",d.note));
+      x.setAttribute("aria-label","Delete "+d.name);
+      const drop=()=>{debts=debts.filter(q=>q!==d);saveD()};
+      x.onclick=()=>{drop();render()};
+      ok.onclick=()=>{drop();data.push({type:t==="get"?"in":"out",amt:d.amt,cat:"Debt",date:today,note:d.name});save();$("month").value=today.slice(0,7);render()};
+      r.append(l,el("div","amt",rs(d.amt)),ok,x);return r}));
+    if(!a.length)$("l"+t).textContent="No one here.";
+  }
+}
+function render(){
+  renderDebts();
+  $("spent").textContent=rs(sum(data.filter(e=>e.date.startsWith(today.slice(0,7))),"out"));
+  $("bal").textContent=rs(sum(data,"in")-sum(data,"out"));
+  const m=data.filter(e=>e.date.startsWith($("month").value));
+  const i=sum(m,"in"),o=sum(m,"out");
+  $("mi").textContent=rs(i);$("me").textContent=rs(o);$("ms").textContent=rs(i-o);
+
+  const by={};
+  m.filter(e=>e.type==="out").forEach(e=>by[e.cat]=(by[e.cat]||0)+e.amt);
+  const top=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+  $("cats").replaceChildren(...top.map(([c,v])=>{
+    const d=el("div"),b=el("div","bar");
+    b.style.width=(v/top[0][1]*100)+"%";
+    d.append(el("div","",c+": "+rs(v)),b);return d}));
+  if(!top.length)$("cats").textContent="No expenses this month yet.";
+
+  $("list").replaceChildren(...[...m].sort((a,b)=>b.date.localeCompare(a.date)).map(e=>{
+    const r=el("div","row"),l=el("div"),x=el("button","del","✕");
+    l.append(el("div","",e.note||e.cat),el("small","",e.cat+", "+e.date.split("-").reverse().join("/")));
+    x.setAttribute("aria-label","Delete "+(e.note||e.cat));
+    x.onclick=()=>{data=data.filter(d=>d!==e);save();render()};
+    r.append(l,el("div","amt "+e.type,(e.type==="in"?"+":"−")+rs(e.amt)),x);return r}));
+  if(!m.length)$("list").textContent="Add your first entry using the form above.";
+}
+const now=new Date(),today=new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+$("date").value=today;$("month").value=today.slice(0,7);
+$("type").onchange=fillCats;$("month").onchange=render;
+$("f").onsubmit=ev=>{
+  ev.preventDefault();
+  const date=$("date").value;
+  data.push({type:$("type").value,amt:+$("amt").value,cat:$("cat").value,date,note:$("note").value.trim()});
+  save();$("month").value=date.slice(0,7);$("amt").value=$("note").value="";render();
+};
+$("df").onsubmit=ev=>{
+  ev.preventDefault();
+  const name=$("dname").value.trim();
+  if(!name)return;
+  debts.push({type:$("dtype").value,name,amt:+$("damt").value,note:$("dnote").value.trim()});
+  saveD();$("dname").value=$("damt").value=$("dnote").value="";render();
+};
+fillCats();render();connect();
+</script>
+</body>
+</html>
